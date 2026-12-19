@@ -15,14 +15,69 @@ jobs:
         with:
           dotnet-version: '6.0.x'
 
-      - name: Configure Core for Windows 7
+      - name: Configure and Patch for .NET 6 (Windows 7)
         shell: pwsh
         run: |
+          # 1. تغيير التارجت إلى net6.0 وتفعيل أحدث صيغة C#
           Get-ChildItem -Recurse -Include *.csproj,Directory.Build.props | ForEach-Object {
             $content = Get-Content $_.FullName -Raw
             $content = $content -replace 'net8\.0-windows', 'net6.0-windows'
             $content = $content -replace '<TargetFramework>net8\.0</TargetFramework>', '<TargetFramework>net6.0</TargetFramework>'
+            $content = $content -replace '</PropertyGroup>', "<LangVersion>latest</LangVersion>`n  </PropertyGroup>"
             Set-Content $_.FullName $content
+          }
+
+          # 2. إنشاء ملف بدائل لدوال .NET 8 غير الموجودة في .NET 6
+          $polyfill = @'
+          using System;
+          using System.Diagnostics;
+          using System.IO;
+          using System.Runtime.CompilerServices;
+          using Microsoft.Win32.SafeHandles;
+
+          namespace FetchPkg.Core;
+
+          internal static class Net6Compat
+          {
+              public static TimeSpan GetElapsedTime(long startingTimestamp) =>
+                  TimeSpan.FromTicks((long)((Stopwatch.GetTimestamp() - startingTimestamp) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
+
+              public static TimeSpan GetElapsedTime(long startingTimestamp, long endingTimestamp) =>
+                  TimeSpan.FromTicks((long)((endingTimestamp - startingTimestamp) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
+
+              public static void ThrowIfNullOrWhiteSpace(string? argument, [CallerArgumentExpression("argument")] string? paramName = null)
+              {
+                  if (string.IsNullOrWhiteSpace(argument))
+                      throw new ArgumentException("Value cannot be null or whitespace.", paramName);
+              }
+
+              public static bool IsAsciiHexDigit(char c) =>
+                  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+
+              public static long GetLength(SafeFileHandle handle)
+              {
+                  using var fs = new FileStream(handle, FileAccess.Read, 1, false);
+                  return fs.Length;
+              }
+
+              public static void SetLength(SafeFileHandle handle, long length)
+              {
+                  using var fs = new FileStream(handle, FileAccess.Write, 1, false);
+                  fs.SetLength(length);
+              }
+          }
+          '@
+          Set-Content -Path "src/FetchPkg.Core/Net6Compat.cs" -Value $polyfill -Encoding UTF8
+
+          # 3. توجيه استدعاءات الكود إلى ملف البدائل
+          Get-ChildItem -Path "src" -Recurse -Include *.cs | ForEach-Object {
+            $c = Get-Content $_.FullName -Raw
+            $c = $c -replace 'Stopwatch\.GetElapsedTime\(', 'FetchPkg.Core.Net6Compat.GetElapsedTime('
+            $c = $c -replace 'ArgumentException\.ThrowIfNullOrWhiteSpace\(', 'FetchPkg.Core.Net6Compat.ThrowIfNullOrWhiteSpace('
+            $c = $c -replace 'char\.IsAsciiHexDigit\(', 'FetchPkg.Core.Net6Compat.IsAsciiHexDigit('
+            $c = $c -replace 'RandomAccess\.GetLength\(', 'FetchPkg.Core.Net6Compat.GetLength('
+            $c = $c -replace 'RandomAccess\.SetLength\(', 'FetchPkg.Core.Net6Compat.SetLength('
+            Set-Content $_.FullName $c -Encoding UTF8
           }
 
       - name: Publish Self-Contained x64
