@@ -1,0 +1,35 @@
+name: Build for Windows 7 x64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 6
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Configure Core for Windows 7
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -Include *.csproj,Directory.Build.props | ForEach-Object {
+            $content = Get-Content $_.FullName -Raw
+            $content = $content -replace 'net8\.0-windows', 'net6.0-windows'
+            $content = $content -replace '<TargetFramework>net8\.0</TargetFramework>', '<TargetFramework>net6.0</TargetFramework>'
+            Set-Content $_.FullName $content
+          }
+
+      - name: Publish Self-Contained x64
+        run: dotnet publish FetchPkg.Windows.sln -c Release -r win-x64 --self-contained true -o ./output
+
+      - name: Upload Windows 7 Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: FetchPkg-Win7-x64
+          path: ./output/
