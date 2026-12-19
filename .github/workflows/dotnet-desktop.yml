@@ -54,6 +54,9 @@ jobs:
               public static bool IsAsciiHexDigit(char c) =>
                   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 
+              public static bool IsAsciiDigit(char c) =>
+                  c >= '0' && c <= '9';
+
               public static long GetLength(SafeFileHandle handle)
               {
                   using var fs = new FileStream(handle, FileAccess.Read, 1, false);
@@ -65,6 +68,12 @@ jobs:
                   using var fs = new FileStream(handle, FileAccess.Write, 1, false);
                   fs.SetLength(length);
               }
+
+              public static void FlushToDisk(SafeFileHandle handle)
+              {
+                  using var fs = new FileStream(handle, FileAccess.Write, 1, false);
+                  fs.Flush(true);
+              }
           }
           '@
           Set-Content -Path "src/FetchPkg.Core/Net6Compat.cs" -Value $polyfill -Encoding UTF8
@@ -75,8 +84,10 @@ jobs:
             $c = $c -replace 'Stopwatch\.GetElapsedTime\(', 'FetchPkg.Core.Net6Compat.GetElapsedTime('
             $c = $c -replace 'ArgumentException\.ThrowIfNullOrWhiteSpace\(', 'FetchPkg.Core.Net6Compat.ThrowIfNullOrWhiteSpace('
             $c = $c -replace 'char\.IsAsciiHexDigit\(', 'FetchPkg.Core.Net6Compat.IsAsciiHexDigit('
+            $c = $c -replace 'char\.IsAsciiDigit\(', 'FetchPkg.Core.Net6Compat.IsAsciiDigit('
             $c = $c -replace 'RandomAccess\.GetLength\(', 'FetchPkg.Core.Net6Compat.GetLength('
             $c = $c -replace 'RandomAccess\.SetLength\(', 'FetchPkg.Core.Net6Compat.SetLength('
+            $c = $c -replace 'RandomAccess\.FlushToDisk\(', 'FetchPkg.Core.Net6Compat.FlushToDisk('
             Set-Content $_.FullName $c -Encoding UTF8
           }
 
