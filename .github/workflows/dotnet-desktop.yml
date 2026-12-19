@@ -1,101 +1,36 @@
-name: Build for Windows 7 x64
+name: Build FetchPkg Win7 x64
 
 on:
+  push:
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: windows-latest
+
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
 
       - name: Setup .NET 6
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '6.0.x'
 
-      - name: Configure and Patch for .NET 6 (Windows 7)
-        shell: pwsh
-        run: |
-          # 1. تغيير التارجت إلى net6.0 وتفعيل أحدث صيغة C#
-          Get-ChildItem -Recurse -Include *.csproj,Directory.Build.props | ForEach-Object {
-            $content = Get-Content $_.FullName -Raw
-            $content = $content -replace 'net8\.0-windows', 'net6.0-windows'
-            $content = $content -replace '<TargetFramework>net8\.0</TargetFramework>', '<TargetFramework>net6.0</TargetFramework>'
-            $content = $content -replace '</PropertyGroup>', "<LangVersion>latest</LangVersion>`n  </PropertyGroup>"
-            Set-Content $_.FullName $content
-          }
+      - name: Publish Single File (Win7 x64)
+        run: >
+          dotnet publish src/FetchPkg.Win/FetchPkg.Win.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -o ./publish
 
-          # 2. إنشاء ملف بدائل لدوال .NET 8 غير الموجودة في .NET 6
-          $polyfill = @'
-          using System;
-          using System.Diagnostics;
-          using System.IO;
-          using System.Runtime.CompilerServices;
-          using Microsoft.Win32.SafeHandles;
-
-          namespace FetchPkg.Core;
-
-          internal static class Net6Compat
-          {
-              public static TimeSpan GetElapsedTime(long startingTimestamp) =>
-                  TimeSpan.FromTicks((long)((Stopwatch.GetTimestamp() - startingTimestamp) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
-
-              public static TimeSpan GetElapsedTime(long startingTimestamp, long endingTimestamp) =>
-                  TimeSpan.FromTicks((long)((endingTimestamp - startingTimestamp) * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
-
-              public static void ThrowIfNullOrWhiteSpace(string? argument, [CallerArgumentExpression("argument")] string? paramName = null)
-              {
-                  if (string.IsNullOrWhiteSpace(argument))
-                      throw new ArgumentException("Value cannot be null or whitespace.", paramName);
-              }
-
-              public static bool IsAsciiHexDigit(char c) =>
-                  (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-
-              public static bool IsAsciiDigit(char c) =>
-                  c >= '0' && c <= '9';
-
-              public static long GetLength(SafeFileHandle handle)
-              {
-                  using var fs = new FileStream(handle, FileAccess.Read, 1, false);
-                  return fs.Length;
-              }
-
-              public static void SetLength(SafeFileHandle handle, long length)
-              {
-                  using var fs = new FileStream(handle, FileAccess.Write, 1, false);
-                  fs.SetLength(length);
-              }
-
-              public static void FlushToDisk(SafeFileHandle handle)
-              {
-                  using var fs = new FileStream(handle, FileAccess.Write, 1, false);
-                  fs.Flush(true);
-              }
-          }
-          '@
-          Set-Content -Path "src/FetchPkg.Core/Net6Compat.cs" -Value $polyfill -Encoding UTF8
-
-          # 3. توجيه استدعاءات الكود إلى ملف البدائل
-          Get-ChildItem -Path "src" -Recurse -Include *.cs | ForEach-Object {
-            $c = Get-Content $_.FullName -Raw
-            $c = $c -replace 'Stopwatch\.GetElapsedTime\(', 'FetchPkg.Core.Net6Compat.GetElapsedTime('
-            $c = $c -replace 'ArgumentException\.ThrowIfNullOrWhiteSpace\(', 'FetchPkg.Core.Net6Compat.ThrowIfNullOrWhiteSpace('
-            $c = $c -replace 'char\.IsAsciiHexDigit\(', 'FetchPkg.Core.Net6Compat.IsAsciiHexDigit('
-            $c = $c -replace 'char\.IsAsciiDigit\(', 'FetchPkg.Core.Net6Compat.IsAsciiDigit('
-            $c = $c -replace 'RandomAccess\.GetLength\(', 'FetchPkg.Core.Net6Compat.GetLength('
-            $c = $c -replace 'RandomAccess\.SetLength\(', 'FetchPkg.Core.Net6Compat.SetLength('
-            $c = $c -replace 'RandomAccess\.FlushToDisk\(', 'FetchPkg.Core.Net6Compat.FlushToDisk('
-            Set-Content $_.FullName $c -Encoding UTF8
-          }
-
-      - name: Publish Self-Contained x64
-        run: dotnet publish FetchPkg.Windows.sln -c Release -r win-x64 --self-contained true -o ./output
-
-      - name: Upload Windows 7 Build
-        uses: actions/upload-artifact@v4
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v5
         with:
           name: FetchPkg-Win7-x64
-          path: ./output/
+          path: ./publish/*.exe
